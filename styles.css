@@ -1,0 +1,48 @@
+
+
+body, p, li, dd, dt, blockquote {
+  color: #ffffff !important;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  color: #00ffff !important;
+}
+
+a, a:visited {
+  color: #45f3ff !important;
+}
+
+pre, code, kbd, samp {
+  color: #ffffff !important;
+}
+
+pre.sourceCode, pre code, code.sourceCode {
+  color: #ffffff !important;
+}
+
+table, table td, table th {
+  color: #ffffff !important;
+}
+
+#TOC, .tocify, .tocify ul, .tocify li, .tocify a {
+  color: #ffffff !important;
+}
+
+.navbar, .navbar .navbar-brand, .navbar-nav > li > a {
+  color: #ffffff !important;
+}
+
+pre, code, pre code, pre.sourceCode, code.sourceCode {
+  background-color: #1a1a1a !important;  /* vapor-appropriate dark */
+  color: #ffffff !important;             /* white text for readability */
+  border-radius: 6px !important;
+}
+
+code {
+  background-color: #1a1a1a !important;
+  color: #00ffff !important;   /* cyan inline code */
+}
+
+div.sourceCode {
+  background-color: #1a1a1a !important;
+}

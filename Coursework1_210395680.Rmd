@@ -1,0 +1,518 @@
+---
+title: "Quantitative Criminals" 
+subtitle: "Exploring the digital underworld of 'GTA Online'  with Time Series Analysis" 
+author: "Hariom Joshi" 
+date: "Spring term 2025" 
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+    theme:
+        version: 5
+        bootswatch: vapor
+    highlight: breezedark
+    css: styles.css
+---
+
+```{r, echo=FALSE}
+# This code will display the QMUL logo at the top right of the page
+# Do not change this code
+htmltools::img(src = knitr::image_uri("images/QMlogo.png"),
+               alt = 'logo',
+               style = 'position:absolute; top:0; right:0; padding:10px; width:20%;')
+```
+---
+# 1. Introduction
+The Grand Theft Auto video game series, also known as 'GTA', currently stand as the fourth best-selling video game franchises of all time, with a cult-like following of players that invest large amounts of time into engaging with the game's open-world role playing storyline. 
+
+Following the release of the fifth instalment 'GTA V' in 2013, the developers RockStar Games also released a multi-player open world environment 'GTA Online' where players interact together over online servers to advance the in-game narrative of a singular virtual world. This set-up facilitated a digital environment that was continuously evolving with time as players across the world connected to complete missions, side-tasks and attend virtual events, earning RP (reputation points) and GTA$ (in-game currency) for their conquests.
+
+The aim of this project is to utilise Time Series analysis to explore the different ways players act within the evolving online environment. Using data directly sourced from RockStar Games, we will observe how player activity evolves with time. We will also discuss if these insights can be used to better inform both prospective players on effective ways to play the game and the developers on key trends observed amongst their consumers.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, echo=FALSE, out.height="300px", fig.align="default", fig.show='asis'}
+knitr::include_graphics(c("images/GTAonlinelogo.png","images/RockStarlogo.png"))
+```
+
+# 2. Methodology
+## Data Procurement
+The data used for this project has been directly sourced from RockStar Games as part of the sponsored 'Data Hackathon' held at Queen Mary University of London in late 2025.
+ 
+The studio shared three csv files:
+
+- [player_statistics.csv](data/player_statistics.csv)
+- [player_activity.csv](data/player_activity.csv)
+- [item_spend.csv](data/item_spend.csv)
+
+The sample represents 3 months of data collected from September to November 2020 about the in-game activity of 9,476 players. For the purposes of this project, we are interested in how the game play and engagements of players evolves over time in this virtual environment. For this reason, the focus of this project falls on using the dataset `player_activity.csv`.
+
+## Data Management
+### Data class adjustment
+Time Series analysis aims to observe variables as they evolve over time and this requires chronology to be established:
+
+```{r}
+df <- read.csv("data/player_activity.csv", stringsAsFactors = FALSE)
+date_col <- if ("occur_date" %in% names(df)) "occur_date" else "date"
+df[[date_col]] <- as.Date(df[[date_col]])
+df_sorted <- df[order(df[[date_col]]), ]
+write.csv(df_sorted, "player_activity_chronological.csv", row.names = FALSE)
+```
+
+The dataset below has been reordered so the `occur_date` is ordered chronologically from `2020-09-01` to `2020-11-30`
+[player_activity_chronological.csv](data/player_activity_chronological.csv)
+
+
+As the dataset currently stands, the classes of the key variables which is the Date, remains as a character. For this reason, we must run some adjustments in order to adequately set up the data to produce our desired Time Series.
+
+```{r, message=FALSE, warning=FALSE}
+library(readr)
+dataPlayerActivity <- read_csv(file.path("data", "player_activity_chronological.csv"))
+
+Player_Time_and_Money <- data.frame(
+    ds = as.Date(dataPlayerActivity$occur_date),
+    y  = as.numeric(dataPlayerActivity$time_spent),
+    z  = as.numeric(dataPlayerActivity$money_earned)
+)
+class(dataPlayerActivity$occur_date)
+class(dataPlayerActivity$time_spent)
+class(dataPlayerActivity$money_earned)
+```
+
+
+### Adjustments to Key Metrics
+The key metrics we would like to measure about Player Activity are how the Time players spent and the in-game Money the players earned evolved over the 3 month horizon. The current data frame as it stands has 845618 Rows with 13 columns. This is because currently it holds the individual Time and Money data for each of the 9,476 players. We want to aggregate the daily Time spent and Money earned since we are more interested in how the performance within the game's environment evolves with time rather than individual players. We will also measure the aggregate Money earned in millions rather than single GTA dollars.
+
+```{r, message=FALSE, warning=FALSE}
+library(readr)
+dataPlayerActivity <- read_csv(file.path("data", "player_activity_chronological.csv"))
+
+Player_Time_and_Money <- data.frame(
+    ds = as.Date(dataPlayerActivity$occur_date),
+    y  = as.numeric(dataPlayerActivity$time_spent),
+    z_M  = as.numeric(dataPlayerActivity$money_earned) / 1e6 
+)
+class(dataPlayerActivity$occur_date)
+class(dataPlayerActivity$time_spent)
+class(dataPlayerActivity$money_earned)
+
+library(dplyr)
+library(lubridate)
+
+Total_Time_and_Money_by_Day <- dataPlayerActivity %>%
+    mutate(occur_date = ymd(occur_date),
+           money_earned_M = money_earned / 1e6
+    ) %>%
+    group_by(occur_date) %>%
+    summarise(
+        total_time_hours  = sum(time_spent, na.rm = TRUE),
+        total_money_M = sum(money_earned_M, na.rm = TRUE),
+    )
+write_csv(Total_Time_and_Money_by_Day, file.path("data", "player_activity_daily_totals.csv"))
+```
+
+Given that our dataset includes one more catergorical variable called `activity_type`, it would be interesting to compare the evolution of Money earned in Millions of $ and the Time spent in hours according to the activity that players engaged in that day. To do this we make a few adjustments to the code above:
+```{r, message=FALSE, warning=FALSE}
+library(readr)
+dataPlayerActivity <- read_csv(file.path("data", "player_activity_chronological.csv"))
+
+Player_Time_and_Money <- data.frame(
+    ds = as.Date(dataPlayerActivity$occur_date),
+    y  = as.numeric(dataPlayerActivity$time_spent),
+    z_M  = as.numeric(dataPlayerActivity$money_earned) / 1e6 
+)
+class(dataPlayerActivity$occur_date)
+class(dataPlayerActivity$time_spent)
+class(dataPlayerActivity$money_earned)
+
+library(dplyr)
+library(lubridate)
+
+Total_Time_and_Money_by_Activity <- dataPlayerActivity %>%
+    mutate(
+        occur_date = ymd(occur_date),
+        money_earned_M = money_earned / 1e6
+        ) %>%
+    group_by(
+        occur_date,
+        activity_type
+        ) %>%
+    summarise(
+        total_time_hours  = sum(time_spent, na.rm = TRUE),
+        total_money_M = sum(money_earned_M, na.rm = TRUE),
+    )
+write_csv(Total_Time_and_Money_by_Activity, file.path("data", "player_activity_daily_totals_with_activity_groups.csv"))
+```
+
+### Final Dataset for Analysis
+Here is the final csv file for the data set we will analyse
+
+- [player_activity_daily_totals.csv](data/player_activity_daily_totals.csv)
+- [player_activity_daily_totals_with_activity_groups.csv](data/player_activity_daily_totals_with_activity_groups.csv)
+
+# 3. The Time Series Visualised
+## Visualising the Total daily Time spent and Money earned
+### Plots for Total daily Time and Money
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+library(readr)
+dataTotal_Time_and_Money_by_Day <- read_csv(file.path("data", "player_activity_daily_totals.csv"))
+
+Player_Time_and_Money <- data_frame(
+    ds = as.Date(dataTotal_Time_and_Money_by_Day$occur_date),
+    y  = as.numeric(dataTotal_Time_and_Money_by_Day$total_time_hours),
+    z  = as.numeric(dataTotal_Time_and_Money_by_Day$total_money_M)
+)
+plot(Total_Time_and_Money_by_Day$occur_date, Total_Time_and_Money_by_Day$total_time_hours, type = "l",
+     main = "Total Time Spent by Players",
+     xlab = "Date", ylab = "Time Spent in Hrs")
+```
+
+The graph above depicts the Time Series showing how the total daily time spent by players in the virtual environment of GTA Online evolves from September to the end of November 2020. Overall through the time horizon of 3 months, total daily playtime increased, with values in September rarely exceeding 25,000 hours to frequently exceeding 30,000 hours in November. This increased activity in the lead-up to the winter period is expected due to freer schedules and holidays especially for student players. Holiday and festival-themed events run by the developers could also explain the overall up tick particularly from November onwards. One key behavioural pattern is the sharper fluctuations roughly every 7 days suggesting a weekly seasonal component. This feature is common for behavioural data especially as players typically go online at free times in their schedule.
+
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+plot(Total_Time_and_Money_by_Day$occur_date, Total_Time_and_Money_by_Day$total_money_M, type = "l",
+     main = "Total Money Earned by Players",
+     xlab = "Date", ylab = "Money earned in $m")
+```
+
+The graph above presents how the daily aggregate money earned by players in GTA Online evolves with time from September to November 2020. Though overall there is an upward trend, we observe a clear dip in the money earned by players from mid September that is sustained till early November. This could be due to multiple factors, but the key element is that time invested into playing is a key element in how much money can be earned. The same time period also observed a dip in the aggregate time spent by players within the game. 
+
+One key difference to note in this graph is the lack of clear seasonality. The total daily money earned by players experience higher volatility that is irregular compared to the weekly seasonal component present in the total time spent. This can be identified by observing the varying heights of the peaks and troughs. This may be due to players not always intending to utilise in-game time exclusively for earning GTA$. A key feature of GTA online is the open world interactivity and so many players may choose to engage in variety of activities for leisure.
+
+In terms of mathematical terminology, we can say that the total money earned is likely Heteroskedastic as the variance gradually increases with time. The same is not true for the total time spent which exhibits Homoskedasticity. 
+
+### Plots with a Weekly Moving Average
+Here we have implemented a Weekly moving average to display the General Trend of both Time Series. This is a Simple Moving Average of order $7$, and given any time series $x_{t}$ the 7 point average is defined as:
+$$m_{t}=\frac{x_{t-3}+...+x_{t}+...+x_{t+3}}{7}$$
+In these Time Series, $x_{t}$ are the Total Time spent (hours) and Total Money earned (millions) for the $t^{th}$ day in the 91-day period.  However it can be observed in each graph that the line for the weekly moving average does not extend in his entire time range. This is because it is undefined the first 3 and final 3 days.
+
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+library(readr)
+library(zoo)
+Total_Time_and_Money_by_Day <- read_csv(file.path("data", "player_activity_daily_totals.csv"))
+
+Total_Time_and_Money_by_Day$time_roll7  <- rollmean(Total_Time_and_Money_by_Day$total_time_hours,  k = 7, fill = NA, align = "right")
+Total_Time_and_Money_by_Day$money_roll7 <- rollmean(Total_Time_and_Money_by_Day$total_money_M, k = 7, fill = NA, align = "right")
+
+
+plot(Total_Time_and_Money_by_Day$occur_date,
+     Total_Time_and_Money_by_Day$total_time_hours,
+     type = "l", col = "gray", lwd = 1.5,
+     main = "Total Time Spent by Players",
+     xlab = "Date", ylab = "Time Spent (hrs)")
+
+lines(Total_Time_and_Money_by_Day$occur_date,
+      Total_Time_and_Money_by_Day$time_roll7,
+      col = "cyan", lwd = 2.2)
+
+legend("topleft", bty = "n",
+       legend = c("Daily", "7-day avg"),
+       col = c("gray", "cyan"), lwd = c(1.5, 2.2))
+```
+
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+plot(Total_Time_and_Money_by_Day$occur_date,
+     Total_Time_and_Money_by_Day$total_money_M,
+     type = "l", col = "gray", lwd = 1.5,
+     main = "Total Money Earned by Players",
+     xlab = "Date", ylab = "Money earned ($m)")
+
+lines(Total_Time_and_Money_by_Day$occur_date,
+      Total_Time_and_Money_by_Day$money_roll7,
+      col = "red", lwd = 2.2)  # pink line for 7-day mean
+legend("topleft", bty = "n",
+       legend = c("Daily", "7-day avg"),
+       col = c("gray", "red"), lwd = c(1.5, 2.2))
+```
+
+The aim of the Weekly Moving Average implemented above is to help identify long-term trends by removing shorter term fluctuations. As each point is generated from an equal mix of present and past data we can see that peaks and troughs in the data slightly lag ahead of the peaks and troughs observed in the original series. Weighted averages and other such filters that involve Backshift could help remove this effect to better identify the general trend and comment on it more accurately in accordance with time.
+
+
+## Visualising the Time spent and Money earned by Activity
+
+Considering this data from a prospective player's vantage point, it may prove more useful to also group the values by the specific activities players spent time into generate earnings. Below is a brief explanation of each activity in the dataset and the in-game mechanics involved:
+
+**Biker**
+
+- Players invest in a clubhouse to run illegal contraband businesses as part of an outlawed biker gang. 
+- Key tasks include securing and delivering supplies, defending inventory, and selling illegal goods to non-playable characters (NPCs).
+
+**Casino**
+
+- This activity involves completing missions about casino security, casino-related heists, and gambling events. 
+
+**Executive**
+
+- Players experience and drive an executive career in business enacting as the CEO of a speciality cargo or vehicle cargo company requiring warehouse management, sourcing inventory, and selling stock in bulk.
+- Key tasks include buying crates, defending warehouses from looters, and exporting vehicles.
+
+**Freeroam - Business Battles**
+
+- Players compete in Business Battles to steal cargo for their 'Nightclub Warehouse' with such time-limited events randomly spawning in  public sessions.
+
+**Gunrunner**
+
+- Gunrunning involves sourcing or buying basic supplies to manufacture weapons that can be sold for profit with research done in these bunkers also yielding special perks such as weapons upgrades and vehicle modification.
+
+**Heist**
+
+- Heists are known for being the bread and butter of activities to be completed in the game, partly due to their multi-faceted missions and the level teamwork required to succeed.
+- These are large multi-stage missions often involving robbing high-security building such as banks, casinos or mansions alongside other players.
+- Such events are high stakes with only the singular winning team taking big payouts and involves engaging in planning, gathering equipment and completing preparatory missions.
+
+**Nightclub Owner**
+
+- This activity involves managing a functioning nightclub as a front for cargo, weapons and contraband distribution underground.
+- Income is earned passively through managing the smooth function of the nightclub and actively selling illegal goods to clients incoming from other businesses.
+- It is unclear in the dataset or instructions how money earned is accounted for if an item produced from another activity is sold through nightclubs.
+
+**Race**
+
+- Races involve competitive events among players either on land, sea or in the air using individual and customisable vehicles with special events and stunt races all yielding in game cash prizes to winning participants.
+
+### Composite plot by Activity
+
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+library(readr)
+library(ggplot2)
+library(scales)  
+
+
+df <- read_csv("data/player_activity_daily_totals_with_activity_groups.csv")
+
+activity_cols <- c(
+    "Biker"                       = "orangered3",
+    "Casino"                      = "springgreen2",  
+    "Executive"                   = "grey1",
+    "Freeroam - Business Battles" = "turquoise3",
+    "Gunrunner"                   = "hotpink1", 
+    "Heist"                       = "dodgerblue2", 
+    "Nightclub Owner"             = "magenta2",
+    "Race"                        = "gold2"   
+)
+
+
+df$activity_type <- factor(df$activity_type, levels = names(activity_cols))
+
+ggplot(df, aes(x = occur_date, y = total_time_hours, color = activity_type)) +
+    geom_line(linewidth = 0.9, alpha = 0.9) +
+    scale_color_manual(values = activity_cols, drop = FALSE) +
+    scale_x_date(date_breaks = "2 week", date_labels = "%d %b") +
+    scale_y_continuous(labels = label_number()) +
+    labs(
+        title = "Daily Time Spent by Activity",
+        x = "Date",
+        y = "Time spent (hours)",
+        color = "Activity"
+    ) +
+    theme_minimal(base_size = 13) +
+    theme(
+        legend.position = "bottom",
+        panel.grid.minor = element_blank()
+    )
+```
+
+```{r, echo=FALSE,message=FALSE, warning=FALSE}
+df$activity_type <- factor(df$activity_type, levels = names(activity_cols))
+
+ggplot(df, aes(x = occur_date, y = total_money_M, color = activity_type)) +
+    geom_line(linewidth = 0.9, alpha = 0.9) +
+    scale_color_manual(values = activity_cols, drop = FALSE) +
+    scale_x_date(date_breaks = "2 week", date_labels = "%d %b") +
+    scale_y_continuous(labels = label_number()) +
+    labs(
+        title = "Daily Money earned by Activity",
+        x = "Date",
+        y = "Money earned in $m",
+        color = "Activity"
+    ) +
+    theme_minimal(base_size = 13) +
+    theme(
+        legend.position = "bottom",
+        panel.grid.minor = element_blank()
+    )
+```
+
+It is useful to contrast the trends exhibited between the Total time spent by players versus the Total money earned. Players seeking to progress quickly may aim to engage in the activities which are time efficient in producing returns. We see that Heists consistently produced the highest earnings through the autumn period, with peak earnings rising from 40m to nearly 100m by the end of November. This suggests the player base consistently engaged in conducting Heists, with potential event-driven incentives certifying the activity as having the most lucrative reward structure. It is also interesting to note that the weekly seasonality exhibited by the Time Series for Total time spent daily is mirrored most prominently in the data for Heists. This is to be expected since the activity relies on team building and cooperation with end-to-end playthroughs taking much longer. For this reason, the GTA online environment sees the biggest surge in Heists on weekends.
+
+One other key feature to notice is the spontaneous surge in Total earnings for Executives in early September and mid-October, and Gunrunning particularly in late September. In addition, Gunrunning saw surges in earnings that were not mirrored by similarly large surges in the total time spent on the activity. Biker gangs also presented peaks in mid November and in comparison produced fewer earnings than alternative activities with respect to the time being invested by players. This indicates it may be a source of leisure and fun for the fan base rather than a lucrative enterprise.
+
+For the remaining activities, such as Business Battles, Casino and Nightclub ventures we see barely any trend or seasonality with low, stable levels of engagement and earnings. This may allude to the difference in the variance of outcomes for each activity. It could suggest that activities with more stable earnings are more predictable with fixed returns, compared to Heists Executive or Gunrunning where results are unpredictable. Indeed, the criminal lives of the elites can be more unpredictable!
+
+
+### Individual Plots by Activity
+
+Whilst the composite graph is useful to analyse the trends in these activities comparatively, to understand the internal trends and events that occurred for each activity we must visualise each separately. It is important to note that below the axes scales are different by activity, but this especially helps to explore more deeply some of the lower performing activities. Previously we observed that activities such as the Casino, Nightclub, Freeroam battles, Racing and Biker Gangs appeared more stable and predictable on larger scales. However we see here that this is far from true, and these activities can produce equally variable outcomes.
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+df <- read_csv("data/player_activity_daily_totals_with_activity_groups.csv")
+df$activity_type <- factor(df$activity_type, levels = names(activity_cols))
+
+ggplot(df, aes(occur_date, total_time_hours, color = activity_type)) +
+    geom_line(size = 0.8) +
+    scale_color_manual(values = activity_cols, guide = "none") +
+    facet_wrap(~ activity_type, scales = "free_y", ncol = 3) +
+    labs(title = "Daily Time spent by Activity", x = "Date", y = "Hours") +
+    theme_minimal(base_size = 13)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+df <- read_csv("data/player_activity_daily_totals_with_activity_groups.csv")
+df$activity_type <- factor(df$activity_type, levels = names(activity_cols))
+
+ggplot(df, aes(occur_date, total_money_M, color = activity_type)) +
+    geom_line(size = 0.8) +
+    scale_color_manual(values = activity_cols, guide = "none") +
+    facet_wrap(~ activity_type, scales = "free_y", ncol = 3) +
+    labs(title = "Daily Money earned by Activity", x = "Date", y = "$m") +
+    theme_minimal(base_size = 13)
+```
+
+As mentioned earlier for this section we will focus on some of the lower-performing activities to see the different features and trends they exhibit. One graph that is most interesting when presented in this format is Freeroam business battles. Whilst most activities show some weekly variability in Time spent by players, it is in Freeroam battles we see the greater volatility, with time investments increasing by 100% to decreasing more than 50% from week to week. This is likely due to the open-world element in Freeroam battles playing a role in how accessible such battles are. For activities to continuously be popular, not only should they be accessible for all weekly schedules but also accessible once players have entered the open-world environment.
+
+Biker gangs and Casino related activities both saw a similar increase in earnings in early November. To understand this we must do some research into the contextual information about events that occurred at this time. The developers frequently run in-game events and bonus weeks that facilitate higher earnings for players. We will explore these more in the next section.
+
+
+## Analysis of Trends with Contextual Information
+
+The figure below depicts a timeline of the key events that occurred through the autumn season, and the colour key relates the community event to the particular activity that the perks related to. When we use this key to match some of the trends seen in the individual Time Series, we can perhaps point more clearly at the effects these exhibited in our evolving virtual environment. Mobile operations week and Racing events with higher payouts in late November particularly produced much larger collective earnings for their respective activities. One bonus week in mid November allowed players to earn double the GTA $ and the Heist challenge rewarded a login bonus of 1m. It is likely the existence and promotion of these events, raised the overall level of time spent in the game, as players become more invested in these rarer events and seek to experience new gameplay storyline.
+
+```{r timeline, echo=FALSE, message=FALSE, warning=FALSE, fig.width=10, fig.height=5}
+activity_cols <- c(
+  "Biker"                       = "orangered3",
+  "Casino"                      = "springgreen2",
+  "Executive"                   = "grey1",
+  "Freeroam - Business Battles" = "turquoise3",
+  "Gunrunner"                   = "hotpink1",
+  "Heist"                       = "dodgerblue2",
+  "Nightclub Owner"             = "magenta2",
+  "Race"                        = "gold2"
+)
+
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+
+gta_events <- tribble(
+  ~event,                   ~date,        ~activity_type,
+  "Bonuses Week",           "2020-09-03", "Executive",
+  "Bonuses Week",           "2020-09-10", "Executive",
+  "Bonuses Week",           "2020-09-17", "Executive",
+  "Mobile Ops Week",        "2020-09-24", "Gunrunner",
+  "Bonuses Week",           "2020-10-01", "Executive",
+  "Bonuses Week",           "2020-10-08", "Executive",
+  "Bonuses Week",           "2020-10-15", "Executive",
+  "Bonuses Week",           "2020-10-22", "Executive",
+  "Halloween Week",         "2020-10-29", "Freeroam - Business Battles",
+  "Time Trials",           "2020-11-05", "Race",
+  "Premium Races",           "2020-11-08", "Race",
+  "The Heist Challenge",    "2020-11-12", "Heist",
+  "Bonuses Week",           "2020-11-19", "Casino",
+  "Bonuses Week",           "2020-11-26", "Executive"
+) |>
+  mutate(
+    date          = ymd(date),
+    position      = rep(c(1, -1), length.out = n()),
+    seg_yend      = position * 0.82,
+    activity_type = factor(activity_type, levels = names(activity_cols))
+  ) |>
+  arrange(date)
+
+x_min <- as.Date("2020-09-01")
+x_max <- as.Date("2020-11-30")
+tick_breaks <- tibble(x = seq(x_min, x_max, by = "1 week"))
+
+timeline_plot <- ggplot(gta_events, aes(x = date)) +
+  geom_hline(yintercept = 0, color = "grey70", linewidth = 0.8) +
+  geom_segment(data = tick_breaks, aes(x = x, xend = x, y = -0.06, yend = 0.06),
+               inherit.aes = FALSE, color = "grey70", linewidth = 0.6, lineend = "round") +
+  geom_segment(aes(xend = date, y = 0, yend = seg_yend, color = activity_type),
+               linewidth = 0.9, lineend = "round") +
+  geom_point(aes(y = seg_yend, color = activity_type), size = 3) +
+  geom_text(data = subset(gta_events, position > 0),
+            aes(y = 1.18, label = event, color = activity_type),
+            angle = 45, vjust = 0, lineheight = 0.9) +
+  geom_text(data = subset(gta_events, position < 0),
+            aes(y = -1.18, label = event, color = activity_type),
+            angle = 45, vjust = 1, lineheight = 0.9) +
+  scale_color_manual(values = activity_cols, name = "Relevant Activity") +
+  scale_x_date(
+    limits = c(x_min, x_max),
+    breaks = tick_breaks$x,
+    labels = scales::date_format("%d %b"),
+    expand = expansion(add = c(0, 0))
+  ) +
+  coord_cartesian(ylim = c(-1.6, 1.6), clip = "off") +
+  theme_minimal(base_size = 13) +
+  theme(
+    axis.title = element_blank(),
+    axis.text.y = element_blank(),
+    axis.ticks.y = element_blank(),
+    panel.grid = element_blank(),
+    axis.ticks.x = element_blank(),
+    legend.position = "bottom",
+    plot.margin = margin(10, 40, 10, 40)
+  )
+
+timeline_plot
+```
+
+This section concludes our exploration of the activities relevant to the players in this exciting and changing virtual environment. Readers that are current players or are to play in the future are encouraged to to take this analysis and utilise it to adapt their in-game strategy. 
+
+# 4. Forecasting with Prophet
+From the perspective of the game developers it would prove useful to utilise this dataset to forecast future engagement into Christmas season of 2020 and the New Year. The online game uses a peer-to-peer network model for hosting games, meaning it would prove useful to developers to estimate the bandwidth and server capacity needed to keep the game environment running smoothly and efficiently. For this forecast, we used prophet to use the existing trends to predict a range of values that the Time Series could take in a future 30 days. Since this is data that also currently exists, it could be useful in the future to obtain the player activity data for the months of December 2020 and January 2021 from RockStar Games to see how accurate the models are.
+
+```{r, message=FALSE, warning=FALSE}
+library(readr)
+library(prophet)
+library(dplyr)
+
+Total_Time_and_Money_by_Day <- read_csv(file.path("data", "player_activity_daily_totals.csv"))
+d_time <- Total_Time_and_Money_by_Day %>%
+    transmute(ds = as.Date(occur_date), y = as.numeric(total_time_hours))
+m_time <- prophet(d_time)
+f_time <- make_future_dataframe(m_time, periods = 30, freq = "day")
+p_time <- predict(m_time, f_time)
+plot(m_time, p_time)
+prophet_plot_components(m_time, p_time)
+
+
+d_money <- Total_Time_and_Money_by_Day %>%
+    transmute(ds = as.Date(occur_date), y = as.numeric(total_money_M))
+
+m_money <- prophet(d_money)
+f_money <- make_future_dataframe(m_money, periods = 30, freq = "day")
+p_money <- predict(m_money, f_money)
+
+plot(m_money, p_money)
+prophet_plot_components(m_money, p_money)
+
+```
+
+# References
+
+**Motivating article for this Project**
+
+- <https://thenewstack.io/how-time-series-databases-can-benefit-video-game-developers/>
+
+**Basics of GTA Online** 
+
+- <https://rodneyorpheus.medium.com/videogaming-newbies-guide-to-grand-theft-auto-online-b2e784de4720>
+
+**Archive of key events that occurred in the GTA Online environment** 
+
+- <https://gta.fandom.com/wiki/Events>
+
+**Academic Paper on the applications of Time Series Forecasting**
+
+- <https://staticctf.ubisoft.com/J3yJr34U2pZ2Ieem48Dwy9uqj5PNUQTn/lzc0MtIrkh9ksMKSsPoL9/8525c89941852c59ee4660e10cf51efe/IEEE_LSTM.pdf>
+
+**Introduction to Time Series Modelling with Prophet in R**
+
+- <https://jeffreyparks.medium.com/intro-to-timeseries-modeling-with-prophet-in-r-abc96e0edd06>
+
+**How to plot Timelines in R**
+
+- <https://www.themillerlab.io/posts/timelines_in_r/>
